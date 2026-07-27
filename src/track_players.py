@@ -10,14 +10,15 @@ model = YOLO("models/yolov8n.pt")
 video_path = "data/videos/test.mp4"
 
 cap = cv2.VideoCapture(video_path)
-ball_x=None
-ball_y=None
+
 while True:
  ret, frame = cap.read()
 
  if not ret:
   break
-
+ ball_x=None
+ ball_y=None
+ closest_id=None
  results = model.track(frame, persist=True, tracker="botsort.yaml",verbose=False)
  boxes = results[0].boxes
 
@@ -43,7 +44,11 @@ while True:
      int(track_id),
      color,
      center_x,
-     center_y
+     center_y,
+     x1,
+     y1,
+     x2,
+     y2,
    )
   
   if ball_x is not None and ball_y is not None:
@@ -53,25 +58,49 @@ while True:
          ball_y 
      )
      print(
-        "clsest player:",
+        "closest player:",
         closest_id,
         "Distance",
         distance
      )
-  for players_id, data in players.items():
-      positions=data["positions"]
+ annotated_frame = results[0].plot()
+ if closest_id is not None and closest_id in players:
 
-      for i in range(1,len(positions)):
-         cv2.line(
-            frame,
-            positions[i-1],
-            positions[i],
-            (0,255,0),
+        positions = players[closest_id]["positions"]
+        x1,y1,x2,y2 =players[closest_id]["bbox"]
+
+        cv2.rectangle(
+          annotated_frame,
+          (x1, y1),
+          (x2, y2),
+          (0, 255, 0),
+          3
+         )
+
+        cv2.putText(
+            annotated_frame,
+            "BALL OWNER",
+            (x1, y1 - 10),
+            cv2.FONT_HERSHEY_SIMPLEX,
+            0.7,
+            (0, 255, 0),
             2
          )
 
+        if len(positions) > 1:
+
+          for i in range(1, len(positions)):
+
+           cv2.line(
+              frame,
+              positions[i - 1],
+              positions[i],
+              (0, 255, 0),
+               3
+           )
+
    
- annotated_frame = results[0].plot()
+ 
 
  display_frame = cv2.resize(annotated_frame, (960, 540))
 

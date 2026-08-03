@@ -1,113 +1,152 @@
 import cv2
+import numpy as np
 from ultralytics import YOLO
 from Color_detection import get_dominant_color
 from player_manager import update_player
 from ball_detector import closest_player_to_ball
-players= {}
+from field_detector import is_on_field
+from field_detector import get_field_mask,is_on_field
+from player_manager import cleanup_players
+
+from player_manager import players
 
 model = YOLO("models/yolov8n.pt")
-
 video_path = "data/videos/test.mp4"
-
 cap = cv2.VideoCapture(video_path)
-
+frame_id=0
 while True:
- ret, frame = cap.read()
-
- if not ret:
-  break
- ball_x=None
- ball_y=None
- closest_id=None
- results = model.track(frame, persist=True, tracker="botsort.yaml",verbose=False)
- boxes = results[0].boxes
-
- if boxes.id is not None:
-  for box, track_id, cls in zip(boxes.xyxy, boxes.id,boxes.cls):
-      x1,y1,x2,y2=map(int,box)
-      class_id=int(cls)
-      if class_id==32:
-      #sport ball
-         ball_x=int((x1+x2)/2)
-         ball_y=int((y1+y2)/2)
-         
-         print("ball positions:", ball_x, ball_y)
-         continue
-
-
-  player_crop = frame[y1:y2, x1:x2]
-
-  color = get_dominant_color(player_crop)
-  center_x=(x1+x2)//2
-  center_y=(y1+y2)//2
-  players=update_player(
-     int(track_id),
-     color,
-     center_x,
-     center_y,
-     x1,
-     y1,
-     x2,
-     y2,
+   ret, frame = cap.read()
+   if not ret:
+    break
+   frame_id+=1
+   ball_x = None
+   ball_y = None
+   closest_id = None
+   current_players = {}
+   field_mask=get_field_mask(frame)
+   h,w=field_mask.shape
+   field_ratio=np.sum(field_mask>0)/(h*w)
+   ON_FIELD_VIEW=field_ratio>=0.12
+   results = model.track(
+     frame,
+     persist=True,
+     tracker="botsort.yaml",
+     classes=[0, 32], # فقط person و ball
+     conf=0.4,
+     iou=0.5,
+     verbose=False
    )
-  
-  if ball_x is not None and ball_y is not None:
-     closest_id, distance=closest_player_to_ball(
-         players,
-         ball_x,
-         ball_y 
-     )
-     print(
-        "closest player:",
-        closest_id,
-        "Distance",
-        distance
-     )
- annotated_frame = results[0].plot()
- if closest_id is not None and closest_id in players:
 
-        positions = players[closest_id]["positions"]
-        x1,y1,x2,y2 =players[closest_id]["bbox"]
+   boxes = results[0].boxes
 
-        cv2.rectangle(
-          annotated_frame,
-          (x1, y1),
-          (x2, y2),
-          (0, 255, 0),
-          3
-         )
+   if boxes is not None and boxes.id is not None:
+      for box, track_id, cls in zip(boxes.xyxy, boxes.id, boxes.cls):
+         x1, y1, x2, y2 = map(int, box)
+         class_id = int(cls)
+         track_id = int(track_id)
 
+# ---------- توپ ----------
+         if class_id == 32:
+           ball_x = int((x1 + x2) / 2)
+           ball_y = int((y1 + y2) / 2)
+           continue
+
+         
+# ---------- بازیکن ----------
+         if class_id == 0:
+            if y2 <= y1 or x2 <= x1:
+               continue
+            if not ON_FIELD_VIEW:
+               continue
+            if not is_on_field(x1,y1,x2,y2,field_mask):
+               continue
+            player_crop = frame[y1:y2, x1:x2]
+            if player_crop.size == 0:
+                 continue
+            
+            center_x = (x1 + x2) // 2
+            center_y = (y1 + y2) // 2
+            height = y2 - y1
+            width = x2 - x1
+
+# تماشاگرها معمولاً کوچک‌تر یا در بالای تصویر هستند
+            if height < 60:
+               continue
+            if width < 25:
+               continue
+            if center_y < h * 0.40: # ۲۵٪ بالای تصویر (سکوها)
+               continue
+            if height / (width + 1) < 1.3: # بازیکن معمولاً بلندتر از پهن است
+               continue
+
+# فیلتر چمن (پاها)
+            if not is_on_field(x1, y1, x2, y2, field_mask):
+               continue
+# فیلتر زمین
+            
+
+            
+            color=get_dominant_color(player_crop)
+            final_id = update_player(
+                track_id,
+                color,
+                center_x,
+                center_y,
+               x1, y1, x2, y2,frame_id
+            )
+            current_players[final_id] = players[final_id]
+   cleanup_players(frame_id)
+# ---------- پیدا کردن مالک توپ ----------
+   if ball_x is not None and ball_y is not None and len(current_players) > 0:
+       player_distances = []
+
+       for pid, player in current_players.items():
+           if len(player["positions"]) == 0:
+               continue
+           px, py = player["positions"][-1]
+           distance = ((px - ball_x) ** 2 + (py - ball_y) ** 2) ** 0.5
+           player_distances.append((pid, distance))
+
+       player_distances.sort(key=lambda x: x[1])
+       
+
+       if len(player_distances) > 0:
+            closest_id, closest_distance = player_distances[0]
+# فقط وقتی فاصله منطقی باشد
+            if closest_distance < 200:
+               print(f"BALL OWNER: {closest_id} Distance: {closest_distance:.1f}")
+
+# ---------- رسم (همیشه اجرا شود) ----------
+   annotated_frame = results[0].plot()
+
+   if closest_id is not None and closest_id in players:
+        x1, y1, x2, y2 = players[closest_id]["bbox"]
+
+        cv2.rectangle(annotated_frame, (x1, y1), (x2, y2), (0, 255, 0), 3)
         cv2.putText(
             annotated_frame,
             "BALL OWNER",
-            (x1, y1 - 10),
-            cv2.FONT_HERSHEY_SIMPLEX,
-            0.7,
-            (0, 255, 0),
-            2
+             (x1, y1 - 10),
+             cv2.FONT_HERSHEY_SIMPLEX,
+             0.7,
+             (0, 255, 0),
+             2
          )
 
+# مسیر حرکت روی annotated_frame
+        positions = players[closest_id]["positions"]
         if len(positions) > 1:
+# فقط ۲۰ نقطه آخر را بکش تا کند نشود
+            recent = positions[-20:]
+            for i in range(1, len(recent)):
+                cv2.line(annotated_frame, recent[i - 1], recent[i], (0, 255, 0), 2)
 
-          for i in range(1, len(positions)):
+ # ---------- نمایش (همیشه) ----------
+   display_frame = cv2.resize(annotated_frame, (960, 540))
+   cv2.imshow("Tracking", display_frame)
 
-           cv2.line(
-              frame,
-              positions[i - 1],
-              positions[i],
-              (0, 255, 0),
-               3
-           )
-
-   
- 
-
- display_frame = cv2.resize(annotated_frame, (960, 540))
-
- cv2.imshow("Tracking", display_frame)
-
- if cv2.waitKey(1) & 0xFF == ord("q"):
-    break
+   if cv2.waitKey(1) & 0xFF == ord("q"):
+     break
 
 cap.release()
 cv2.destroyAllWindows()

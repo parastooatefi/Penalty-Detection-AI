@@ -11,6 +11,7 @@ def closest_player_to_ball(players, ball_x, ball_y):
             continue
 
         player_x, player_y = data["positions"][-1]
+    
 
         distance = math.sqrt(
             (player_x - ball_x) ** 2 +
@@ -20,5 +21,4 @@ def closest_player_to_ball(players, ball_x, ball_y):
         if distance < min_distance:
             min_distance = distance
             closest_id = player_id
-
     return closest_id, min_distance

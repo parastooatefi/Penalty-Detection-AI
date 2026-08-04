@@ -26,7 +26,9 @@ while True:
    field_mask=get_field_mask(frame)
    h,w=field_mask.shape
    field_ratio=np.sum(field_mask>0)/(h*w)
-   ON_FIELD_VIEW=field_ratio>=0.12
+   ON_FIELD_VIEW=field_ratio>=0.15
+   if not ON_FIELD_VIEW:
+      current_players={}
    results = model.track(
      frame,
      persist=True,
@@ -70,13 +72,13 @@ while True:
             width = x2 - x1
 
 # تماشاگرها معمولاً کوچک‌تر یا در بالای تصویر هستند
-            if height < 60:
+            if height < 35:
                continue
-            if width < 25:
+            if width < 30:
                continue
-            if center_y < h * 0.40: # ۲۵٪ بالای تصویر (سکوها)
+            if center_y < h * 0.45: # ۲۵٪ بالای تصویر (سکوها)
                continue
-            if height / (width + 1) < 1.3: # بازیکن معمولاً بلندتر از پهن است
+            if height / (width + 1) < 1.4: # بازیکن معمولاً بلندتر از پهن است
                continue
 
 # فیلتر چمن (پاها)
@@ -117,16 +119,30 @@ while True:
                print(f"BALL OWNER: {closest_id} Distance: {closest_distance:.1f}")
 
 # ---------- رسم (همیشه اجرا شود) ----------
-   annotated_frame = results[0].plot()
+   annotated_frame = frame.copy()
+   for pid, pdata in current_players.items():
+       x1,y1,x2,y2=map(int,pdata["bbox"])
+       text_y=max(20,y1-10)
+       cv2.rectangle(annotated_frame,(x1,y1),(x2,y2),(255,0,0),2)
+       cv2.putText(
+          annotated_frame,
+          f"ID:{pid}",
+          (x1,text_y),
+          cv2.FONT_HERSHEY_COMPLEX,
+          0.6,
+          (255,0,0),
+          2
+       )
 
    if closest_id is not None and closest_id in players:
-        x1, y1, x2, y2 = players[closest_id]["bbox"]
+        x1, y1, x2, y2 = map(int,players[closest_id]["bbox"])
+        text_y=max(20,y1-10)
 
         cv2.rectangle(annotated_frame, (x1, y1), (x2, y2), (0, 255, 0), 3)
         cv2.putText(
             annotated_frame,
-            "BALL OWNER",
-             (x1, y1 - 10),
+            f"BALL OWNER ID:{closest_id}",
+             (x1, text_y),
              cv2.FONT_HERSHEY_SIMPLEX,
              0.7,
              (0, 255, 0),

@@ -5,12 +5,14 @@ def find_similar_lost_player(color, center_x, center_y, frame_id, max_dist=120, 
     global players
     best_id = None
     best_score = float("inf")
+    max_dist=250
+    max_missing=80
 
     for pid, data in players.items():
         missing = frame_id - data["last_seen"]
-        if missing < 5 or missing > max_missing:
+        if missing <2 or missing > max_missing:
            continue
-        if data["team"] != color:
+        if data["team"] != color and data["team"]!="unknown"and color !="unknown":
            continue
         if len(data["positions"]) == 0:
            continue

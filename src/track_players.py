@@ -9,11 +9,16 @@ from field_detector import get_field_mask,is_on_field
 from player_manager import cleanup_players
 
 from player_manager import players
+from collision_detector import detect_collision
 
 model = YOLO("models/yolov8n.pt")
 video_path = "data/videos/test.mp4"
 cap = cv2.VideoCapture(video_path)
 frame_id=0
+foul_event=None
+FOUL_HOLD_FRAMES=60
+foul_hold_counter=0
+
 while True:
    ret, frame = cap.read()
    if not ret:
@@ -23,6 +28,21 @@ while True:
    ball_y = None
    closest_id = None
    current_players = {}
+   foul_event=None
+   foul_locked=False
+   collision=detect_collision(current_players,ball_x,ball_y)
+   if(not foul_locked)and collision is not None and collision["penalty_score"]>=40:
+      foul_event=collision
+      foul_locked=True
+      print(
+            f"FOUL LOCKED! Owner:{collision['ball_owner_id']}"
+            f"Other:{collision['other_id']}"
+            f"penalty:{collision['penalty_score']}%"
+      )
+   if foul_hold_counter>0:
+      foul_hold_counter-=1
+   else:
+      pass
    field_mask=get_field_mask(frame)
    h,w=field_mask.shape
    field_ratio=np.sum(field_mask>0)/(h*w)
@@ -72,13 +92,19 @@ while True:
             width = x2 - x1
 
 # تماشاگرها معمولاً کوچک‌تر یا در بالای تصویر هستند
+            near_ball=False
+            if ball_x is not None and ball_y is not None:
+               dist_to_ball=((center_x-ball_x)**2+(center_y-ball_y)**2)**0.5
+               near_ball=dist_to_ball<150
             if height < 35:
                continue
-            if width < 30:
+            if height<65 and not near_ball:
+               continue
+            if width < 25:
                continue
             if center_y < h * 0.45: # ۲۵٪ بالای تصویر (سکوها)
                continue
-            if height / (width + 1) < 1.4: # بازیکن معمولاً بلندتر از پهن است
+            if not near_ball and height/(width+1)<1.4:
                continue
 
 # فیلتر چمن (پاها)
@@ -115,47 +141,60 @@ while True:
        if len(player_distances) > 0:
             closest_id, closest_distance = player_distances[0]
 # فقط وقتی فاصله منطقی باشد
-            if closest_distance < 200:
-               print(f"BALL OWNER: {closest_id} Distance: {closest_distance:.1f}")
+            
+            #if closest_distance < 200:
+              # print(f"BALL OWNER: {closest_id} Distance: {closest_distance:.1f}")
 
 # ---------- رسم (همیشه اجرا شود) ----------
    annotated_frame = frame.copy()
    for pid, pdata in current_players.items():
        x1,y1,x2,y2=map(int,pdata["bbox"])
-       text_y=max(20,y1-10)
+       
        cv2.rectangle(annotated_frame,(x1,y1),(x2,y2),(255,0,0),2)
        cv2.putText(
           annotated_frame,
           f"ID:{pid}",
-          (x1,text_y),
+          (x1, max(20,y1-10)),
           cv2.FONT_HERSHEY_COMPLEX,
           0.6,
           (255,0,0),
           2
        )
+   if ball_x is not None:
+      cv2.circle(annotated_frame,(int(ball_x),int(ball_y)),8,(0,0,255),-1)
+   display_owner = None
+   display_score = None
 
-   if closest_id is not None and closest_id in players:
-        x1, y1, x2, y2 = map(int,players[closest_id]["bbox"])
-        text_y=max(20,y1-10)
+   if foul_event is not None:
+       display_owner = foul_event["ball_owner_id"]
+       display_score = foul_event["penalty_score"]
+  
+   if display_owner in players:
+        x1, y1, x2, y2 = map(int, players[display_owner]["bbox"])
+        text_y = max(20, y1 - 10)
 
-        cv2.rectangle(annotated_frame, (x1, y1), (x2, y2), (0, 255, 0), 3)
+        cv2.rectangle(annotated_frame, (x1, y1), (x2, y2), color, 3)
+        cv2.putText(annotated_frame,
+                    f"FOUL OWNER:{display_owner} {display_score}%",
+                    (x1, text_y),
+                     cv2.FONT_HERSHEY_SIMPLEX, 0.7,(0,255,0),
+                     2
+        )
+   else:
         cv2.putText(
-            annotated_frame,
-            f"BALL OWNER ID:{closest_id}",
-             (x1, text_y),
-             cv2.FONT_HERSHEY_SIMPLEX,
-             0.7,
-             (0, 255, 0),
-             2
-         )
+           annotated_frame,
+           f"FOUL OWNER:{display_owner} {display_score}%",
+           (30,40),
+           cv2.FONT_HERSHEY_SIMPLEX,
+           0.8,
+           (0,255,0),
+           2
+        )
 
-# مسیر حرکت روی annotated_frame
-        positions = players[closest_id]["positions"]
-        if len(positions) > 1:
-# فقط ۲۰ نقطه آخر را بکش تا کند نشود
-            recent = positions[-20:]
-            for i in range(1, len(recent)):
-                cv2.line(annotated_frame, recent[i - 1], recent[i], (0, 255, 0), 2)
+        if display_score is not None:
+           label += f" {display_score}%"
+
+        
 
  # ---------- نمایش (همیشه) ----------
    display_frame = cv2.resize(annotated_frame, (960, 540))

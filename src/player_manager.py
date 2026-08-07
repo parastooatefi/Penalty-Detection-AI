@@ -5,8 +5,7 @@ def find_similar_lost_player(color, center_x, center_y, frame_id, max_dist=120, 
     global players
     best_id = None
     best_score = float("inf")
-    max_dist=250
-    max_missing=80
+    
 
     for pid, data in players.items():
         missing = frame_id - data["last_seen"]
@@ -19,6 +18,7 @@ def find_similar_lost_player(color, center_x, center_y, frame_id, max_dist=120, 
 
         px, py = data["positions"][-1]
         dist = ((px - center_x)**2 + (py - center_y)**2) ** 0.5
+        score=dist+(missing*1.5)
         if dist < max_dist and dist < best_score:
             best_score = dist
             best_id = pid
@@ -46,7 +46,8 @@ def update_player(track_id, color, center_x, center_y,x1,y1,x2,y2,frame_id):
      else:
         players[track_id]["frames_seen"] += 1
         players[track_id]["last_seen"]=frame_id
-        players[track_id]["team"]=color
+        if color !="unknown":
+            players[track_id]["team"]=color
 
         players[track_id]["positions"].append((center_x, center_y))
         players[track_id]["bbox"]=(x1,y1,x2,y2)

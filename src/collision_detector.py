@@ -1,5 +1,6 @@
 import math
 
+
 def box_center(bbox):
     x1, y1, x2, y2 = bbox
     return (x1 + x2) / 2, (y1 + y2) / 2
@@ -11,34 +12,59 @@ def box_height(bbox):
 
 
 def distance(p1, p2):
-    return math.sqrt((p1[0] - p2[0])**2 + (p1[1] - p2[1])**2)
+    return math.sqrt((p1[0] - p2[0]) ** 2 + (p1[1] - p2[1]) ** 2)
 
 
-def boxes_overlap_or_close(bbox1, bbox2, threshold=80):
-    """آیا دو باکس به هم نزدیک یا روی هم هستند؟"""
+def boxes_overlap_or_close(bbox1, bbox2, threshold=100):
+
     c1 = box_center(bbox1)
     c2 = box_center(bbox2)
+
     dist = distance(c1, c2)
 
     h1 = box_height(bbox1)
     h2 = box_height(bbox2)
+
     avg_h = (h1 + h2) / 2
 
-    # اگر فاصله مراکز کمتر از حدود قد بازیکن باشد → برخورد
-    return dist < max(threshold, avg_h * 0.7), dist
+    return dist < max(threshold, avg_h * 0.85), dist
+
+def detect_merged_foul(current_players, ball_x, ball_y):
+             
+    if len(current_players) != 1:
+        return None
+
+    pid = list(current_players.keys())[0]
+    p = current_players[pid]
+    x1, y1, x2, y2 = p["bbox"]
+    w = x2 - x1
+    h = y2 - y1
+    cx, cy = (x1 + x2) / 2, (y1 + y2) / 2
+
+    if ball_x is not None and ball_y is not None:
+        dist = ((cx - ball_x) ** 2 + (cy - ball_y) ** 2) ** 0.5
+    else:
+        dist = 999
+
+                           # باکس پهن = احتمال دو نفر داخل یک باکس
+    if w > h * 0.65 and w > 70:
+         if dist < 150 or dist == 999:
+             return {
+                 "collision_found": True,
+                 "player_a": pid,
+                 "player_b": pid,
+                 "ball_owner_id": pid,
+                 "other_id": pid,
+                  "penalty_score": 55,
+                  "dist_players": 0,
+                  "owner_dist": dist,
+            }
+    return None
 
 
-def detect_collision(current_players, ball_x, ball_y):
-    """
-      بین بازیکن‌های فریم فعلی، برخورد را پیدا می‌کند.
-                                                 خروجی:  
-       collision_found: bool
-       player_a, player_b: دو ID درگیر
-       ball_owner_id: نزدیک‌تر به توپ در لحظه برخورد
-       penalty_score: 0 تا 100
-    """
+def detect_collision(current_players, ball_x, ball_y): 
     ids = list(current_players.keys())
-    if len(ids) < 2 or ball_x is None or ball_y is None:
+    if len(ids) < 2:
         return None
 
     best = None
@@ -52,75 +78,90 @@ def detect_collision(current_players, ball_x, ball_y):
             team1 = p1.get("team", "unknown")
             team2 = p2.get("team", "unknown")
 
-                            # ترجیحاً دو تیم مختلف
             different_teams = (
-               team1 != team2
-               and team1 != "unknown"
-               and team2 != "unknown"
+                team1 != team2
+                and team1 != "unknown"
+                and team2 != "unknown"
             )
 
             close, dist_players = boxes_overlap_or_close(
-               p1["bbox"], p2["bbox"]
+                p1["bbox"], p2["bbox"], threshold=70
             )
             if not close:
-                 continue
+                continue
 
-                         # فاصله هر کدام تا توپ
             c1 = box_center(p1["bbox"])
             c2 = box_center(p2["bbox"])
-            d1 = distance(c1, (ball_x, ball_y))
-            d2 = distance(c2, (ball_x, ball_y))
+            h1=box_height(p1["bbox"])
+            h2=box_height(p2["bbox"])
+            if h1<h2*0.75:
+                fallen_id=id2
+                fouler_id=id1
+                fallen_h=h2
+                fouler_h=h2
+            elif h2<h1 *0.82:
+                fallen_id=id2
+                fouler_id=id1
+                fallen_h=h2
+                fouler_h=h1
 
-                    # مالک توپ = نزدیک‌تر به توپ
-            if d1 < d2:
-               owner_id, other_id = id1, id2
-               owner_dist, other_dist = d1, d2
-               owner_h = box_height(p1["bbox"])
-               other_h = box_height(p2["bbox"])
             else:
-                owner_id, other_id = id2, id1
-                owner_dist, other_dist = d2, d1
-                owner_h = box_height(p2["bbox"])
-                other_h = box_height(p1["bbox"])
+                if dist_players>55:
+                    continue
+                if h1>=h2:
+                    fouler_id,fallen_id=id1,id2
+                    fouler_h,fallen_h=h1,h2
+                else:
+                    fouler_id,fallen_id=id2,id1
+                    fouler_h,fallen_h=h2,h1
 
-                      # امتیاز پنالتی (ساده)
-            score = 0
-
-                          # برخورد نزدیک
-            if dist_players < 50:
-                    score += 30
-            elif dist_players < 80:
-                     score += 20
+                                     # توپ اختیاری
+            if ball_x is not None and ball_y is not None:
+                 d1 = distance(c1, (ball_x, ball_y))
+                 d2 = distance(c2, (ball_x, ball_y))
+                 ball_owner_id=id1 if d1<=d2 else id2
+                 ball_dist=min(d1,d2)
             else:
-                     score += 10
+                 ball_owner_id=None
+                 ball_dist=999
+            score=0    
 
-                        # هر دو نزدیک توپ
-            if owner_dist < 100:
-                   score += 25
-            if other_dist < 120:
-                    score += 15
+            
+                            # نزدیکی دو بازیکن
+            if dist_players < 35:
+                score += 50
+            elif dist_players < 50:
+                 score += 40
+            else:
+                 score += 15
+            height_ratio=fallen_h/(fouler_h+1)
+                                   # نزدیکی به توپ
+            if height_ratio<0.55:
+                 score += 30
+            elif height_ratio<0.70:
+                score += 20
 
-            #یکی کوتاه تر=احتمالا روی زمین افتاده
-            if owner_h < other_h * 0.75:
-                    score += 20 # مالک توپ افتاده
-            elif other_h < owner_h * 0.75:
-                     score += 15 # دیگری افتاده
-
-                       # تیم‌های مختلف
+            if height_ratio<0.85:
+                score += 10
             if different_teams:
-                    score += 20
+               score+=20
+            else:
+                score-=25   
+                          # یکی کوتاه‌تر (افتاده)
+            
 
-            score = min(score, 100)
+            
+
+            score = min(max(score,0), 100)
 
             candidate = {
-                     "collision_found": True,
-                      "player_a": id1,
-                       "player_b": id2,
-                       "ball_owner_id": owner_id,
-                       "other_id": other_id,
-                       "penalty_score": score,
-                       "dist_players": dist_players,
-                       "owner_dist": owner_dist,
+                "collision_found": True,
+                "player_a": id1,
+                "player_b": id2,
+                 "ball_owner_id": ball_owner_id,
+                 "penalty_score": score,
+                 "dist_players": dist_players,
+                 "owner_dist": ball_dist,
             }
 
             if best is None or score > best["penalty_score"]:

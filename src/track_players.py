@@ -7,7 +7,7 @@ from ball_detector import closest_player_to_ball
 from field_detector import is_on_field
 from field_detector import get_field_mask,is_on_field
 from player_manager import cleanup_players
-
+from collision_detector import detect_merged_foul
 from player_manager import players
 from collision_detector import detect_collision
 
@@ -28,21 +28,6 @@ while True:
    ball_y = None
    closest_id = None
    current_players = {}
-   foul_event=None
-   foul_locked=False
-   collision=detect_collision(current_players,ball_x,ball_y)
-   if(not foul_locked)and collision is not None and collision["penalty_score"]>=40:
-      foul_event=collision
-      foul_locked=True
-      print(
-            f"FOUL LOCKED! Owner:{collision['ball_owner_id']}"
-            f"Other:{collision['other_id']}"
-            f"penalty:{collision['penalty_score']}%"
-      )
-   if foul_hold_counter>0:
-      foul_hold_counter-=1
-   else:
-      pass
    field_mask=get_field_mask(frame)
    h,w=field_mask.shape
    field_ratio=np.sum(field_mask>0)/(h*w)
@@ -95,21 +80,21 @@ while True:
             near_ball=False
             if ball_x is not None and ball_y is not None:
                dist_to_ball=((center_x-ball_x)**2+(center_y-ball_y)**2)**0.5
-               near_ball=dist_to_ball<150
-            if height < 35:
+               near_ball=dist_to_ball<180
+            if height < 28 or width<15:
                continue
-            if height<65 and not near_ball:
+            if height<48 and not near_ball and not foul_locked:
                continue
-            if width < 25:
+            aspect=height/(width+1)
+            if aspect<0.9 and not near_ball and not foul_locked:
                continue
-            if center_y < h * 0.45: # ۲۵٪ بالای تصویر (سکوها)
+            
+            if center_y < h * 0.38: # ۲۵٪ بالای تصویر (سکوها)
                continue
-            if not near_ball and height/(width+1)<1.4:
-               continue
+            
 
 # فیلتر چمن (پاها)
-            if not is_on_field(x1, y1, x2, y2, field_mask):
-               continue
+            
 # فیلتر زمین
             
 
@@ -124,28 +109,33 @@ while True:
             )
             current_players[final_id] = players[final_id]
    cleanup_players(frame_id)
-# ---------- پیدا کردن مالک توپ ----------
-   if ball_x is not None and ball_y is not None and len(current_players) > 0:
-       player_distances = []
+   print(f"players in frame:{list(current_players.keys())}")
+   collision=detect_collision(current_players,ball_x,ball_y)
+   if collision is None:
+       collision=detect_merged_foul(current_players,ball_x,ball_y)
+   print(f"collision result:{collision}")   
+   if collision is not None and collision.get("penalty_score",0) >= 20:
+        if not foul_locked:
+            foul_event = collision
+            foul_locked = True
+            foul_hold_counter = FOUL_HOLD_FRAMES
+            print("=" * 50)
+            print("FOUL DETECTED!")
+            print(f" Foul Owner (خطاکننده) : {collision.get('fouler_id')}")
+            print(f" Fallen Player (مصدوم) : {collision.get('fallen_id')}")
+            print(f" Ball Owner (مالک توپ) : {collision.get('ball_owner_id')}")
+            print(f" Penalty Probability : {collision.get('penalty_score')}%")
+            print("=" * 50)
 
-       for pid, player in current_players.items():
-           if len(player["positions"]) == 0:
-               continue
-           px, py = player["positions"][-1]
-           distance = ((px - ball_x) ** 2 + (py - ball_y) ** 2) ** 0.5
-           player_distances.append((pid, distance))
+# نگه داشتن foul
 
-       player_distances.sort(key=lambda x: x[1])
-       
 
-       if len(player_distances) > 0:
-            closest_id, closest_distance = player_distances[0]
-# فقط وقتی فاصله منطقی باشد
-            
-            #if closest_distance < 200:
-              # print(f"BALL OWNER: {closest_id} Distance: {closest_distance:.1f}")
-
-# ---------- رسم (همیشه اجرا شود) ----------
+# نگه داشتن foul برای چند فریم
+   if foul_hold_counter > 0:
+        foul_hold_counter -= 1
+   else:
+       foul_locked = False
+       foul_event = None
    annotated_frame = frame.copy()
    for pid, pdata in current_players.items():
        x1,y1,x2,y2=map(int,pdata["bbox"])
@@ -160,39 +150,37 @@ while True:
           (255,0,0),
           2
        )
-   if ball_x is not None:
+   if ball_x is not None and ball_y is not None:
       cv2.circle(annotated_frame,(int(ball_x),int(ball_y)),8,(0,0,255),-1)
-   display_owner = None
-   display_score = None
+   
 
-   if foul_event is not None:
-       display_owner = foul_event["ball_owner_id"]
+   if foul_event is not None and foul_event.get("fouler_id") is not None:
+       display_owner = foul_event["fouler_id"]
        display_score = foul_event["penalty_score"]
-  
-   if display_owner in players:
-        x1, y1, x2, y2 = map(int, players[display_owner]["bbox"])
-        text_y = max(20, y1 - 10)
+       label=f"FOUL OWNER:{display_owner} {display_score}%"
+       if display_owner in players:
+           x1, y1, x2, y2 = map(int, players[display_owner]["bbox"])
+           
 
-        cv2.rectangle(annotated_frame, (x1, y1), (x2, y2), color, 3)
-        cv2.putText(annotated_frame,
-                    f"FOUL OWNER:{display_owner} {display_score}%",
-                    (x1, text_y),
+           cv2.rectangle(annotated_frame, (x1, y1), (x2, y2), (0,255,0), 3)
+           cv2.putText(annotated_frame,
+                       label,
+                      (x1, max(20,y1-10)),
                      cv2.FONT_HERSHEY_SIMPLEX, 0.7,(0,255,0),
                      2
-        )
-   else:
-        cv2.putText(
-           annotated_frame,
-           f"FOUL OWNER:{display_owner} {display_score}%",
-           (30,40),
-           cv2.FONT_HERSHEY_SIMPLEX,
-           0.8,
-           (0,255,0),
-           2
-        )
+            )
+       else:
+              cv2.putText(
+                  annotated_frame,
+                  label,
+                  (30,40),
+                  cv2.FONT_HERSHEY_SIMPLEX,
+                  0.8,
+                  (0,255,0),
+                  2
+               )
 
-        if display_score is not None:
-           label += f" {display_score}%"
+       
 
         
 
